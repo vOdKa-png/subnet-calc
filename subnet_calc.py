@@ -6,11 +6,14 @@ Usage:
     python subnet_calc.py 192.168.1.130/26
     python subnet_calc.py 10.0.0.5 255.255.255.0
     python subnet_calc.py --vlsm 192.168.10.0/24 60 30 12 2   (VLSM)
+    python subnet_calc.py --quiz 10                           (practice quiz)
+    python subnet_calc.py --quiz 10 --lang tr                 (Turkish quiz)
 """
 
 import argparse
 import ipaddress
 import math
+import random
 import sys
 
 
@@ -115,6 +118,142 @@ def vlsm(network, host_counts):
     return results
 
 
+# ---------------------------------------------------------------------------
+# Quiz mode
+# ---------------------------------------------------------------------------
+
+TEXT = {
+    "en": {
+        "network": "What is the network address of {ip}/{prefix}?",
+        "broadcast": "What is the broadcast address of {ip}/{prefix}?",
+        "first_host": "What is the first usable host of {ip}/{prefix}?",
+        "last_host": "What is the last usable host of {ip}/{prefix}?",
+        "usable_hosts": "How many usable hosts are in a /{prefix} network?",
+        "mask": "What is the subnet mask for /{prefix}?",
+        "prefix": "What is the prefix length (CIDR) of mask {mask}?",
+        "wildcard": "What is the wildcard mask for /{prefix}?",
+        "hint_block": "Hint: the block size in the interesting octet is 256 - {octet} = {block}.",
+        "hint_octet": "Hint: /{prefix} ends exactly on an octet boundary, so the host part is whole octets.",
+        "hint_hosts": "Hint: 2^(32 - {prefix}) - 2 = {hosts}.",
+        "hint_mask": "Hint: {prefix} ones followed by {zeros} zeros.",
+        "hint_wildcard": "Hint: wildcard = 255.255.255.255 - mask.",
+        "correct": "Correct!",
+        "wrong": "Wrong. The answer is {answer}.",
+        "score": "Score: {score}/{total}",
+        "header": "Subnetting quiz - {total} questions. Type 'q' to quit.",
+    },
+    "tr": {
+        "network": "{ip}/{prefix} adresinin ağ (network) adresi nedir?",
+        "broadcast": "{ip}/{prefix} adresinin yayın (broadcast) adresi nedir?",
+        "first_host": "{ip}/{prefix} ağındaki ilk kullanılabilir host nedir?",
+        "last_host": "{ip}/{prefix} ağındaki son kullanılabilir host nedir?",
+        "usable_hosts": "/{prefix} bir ağda kaç kullanılabilir host vardır?",
+        "mask": "/{prefix} için alt ağ maskesi (subnet mask) nedir?",
+        "prefix": "{mask} maskesinin prefix uzunluğu (CIDR) kaçtır?",
+        "wildcard": "/{prefix} için wildcard maskesi nedir?",
+        "hint_block": "İpucu: ilgili oktette blok boyutu 256 - {octet} = {block}.",
+        "hint_octet": "İpucu: /{prefix} tam oktet sınırında biter, yani host kısmı tam oktetlerden oluşur.",
+        "hint_hosts": "İpucu: 2^(32 - {prefix}) - 2 = {hosts}.",
+        "hint_mask": "İpucu: {prefix} tane 1, ardından {zeros} tane 0.",
+        "hint_wildcard": "İpucu: wildcard = 255.255.255.255 - maske.",
+        "correct": "Doğru!",
+        "wrong": "Yanlış. Doğru cevap: {answer}.",
+        "score": "Puan: {score}/{total}",
+        "header": "Subnetting quiz'i - {total} soru. Çıkmak için 'q' yaz.",
+    },
+}
+
+QUESTION_TYPES = ["network", "broadcast", "first_host", "last_host",
+                  "usable_hosts", "mask", "prefix", "wildcard"]
+
+
+def random_private_ip(rng):
+    """A random address from one of the RFC 1918 private ranges."""
+    choice = rng.randrange(3)
+    if choice == 0:
+        return f"10.{rng.randrange(256)}.{rng.randrange(256)}.{rng.randrange(256)}"
+    if choice == 1:
+        return f"172.{rng.randrange(16, 32)}.{rng.randrange(256)}.{rng.randrange(256)}"
+    return f"192.168.{rng.randrange(256)}.{rng.randrange(256)}"
+
+
+def _block_hint(prefix, lang):
+    """Explain the 'magic number' (block size) for the interesting octet."""
+    if prefix % 8 == 0:
+        return TEXT[lang]["hint_octet"].format(prefix=prefix)
+    mask = str(ipaddress.IPv4Network(f"0.0.0.0/{prefix}").netmask).split(".")
+    octet = next(int(o) for o in mask if o != "255")
+    return TEXT[lang]["hint_block"].format(octet=octet, block=256 - octet)
+
+
+def make_question(rng, lang="en", kind=None):
+    """Build one quiz question as a dict with prompt, answer and hint."""
+    t = TEXT[lang]
+    kind = kind or rng.choice(QUESTION_TYPES)
+    prefix = rng.randint(16, 30)
+    ip = random_private_ip(rng)
+    info = subnet_info(f"{ip}/{prefix}")
+
+    if kind in ("network", "broadcast", "first_host", "last_host"):
+        prompt = t[kind].format(ip=ip, prefix=prefix)
+        answer = info[kind]
+        hint = _block_hint(prefix, lang)
+    elif kind == "usable_hosts":
+        prompt = t[kind].format(prefix=prefix)
+        answer = str(info["usable_hosts"])
+        hint = t["hint_hosts"].format(prefix=prefix, hosts=answer)
+    elif kind == "mask":
+        prompt = t[kind].format(prefix=prefix)
+        answer = info["mask"]
+        hint = t["hint_mask"].format(prefix=prefix, zeros=32 - prefix)
+    elif kind == "prefix":
+        prompt = t[kind].format(mask=info["mask"])
+        answer = str(prefix)
+        hint = t["hint_mask"].format(prefix=prefix, zeros=32 - prefix)
+    elif kind == "wildcard":
+        prompt = t[kind].format(prefix=prefix)
+        answer = info["wildcard"]
+        hint = t["hint_wildcard"]
+    else:
+        raise ValueError(f"unknown question type: {kind}")
+
+    return {"kind": kind, "prompt": prompt, "answer": answer, "hint": hint}
+
+
+def check_answer(question, given):
+    """True if `given` matches the answer (ignores spaces and a leading '/')."""
+    given = given.strip().lstrip("/")
+    return given == question["answer"]
+
+
+def run_quiz(total=10, lang="en", seed=None, ask=input, out=print):
+    """Ask `total` questions and return the score."""
+    t = TEXT[lang]
+    rng = random.Random(seed)
+    out(t["header"].format(total=total))
+    score = 0
+    answered = 0
+    for number in range(1, total + 1):
+        question = make_question(rng, lang)
+        out("")
+        try:
+            given = ask(f"[{number}/{total}] {question['prompt']} ")
+        except EOFError:
+            break
+        if given.strip().lower() == "q":
+            break
+        answered += 1
+        if check_answer(question, given):
+            score += 1
+            out(t["correct"])
+        else:
+            out(t["wrong"].format(answer=question["answer"]))
+            out(question["hint"])
+    out("")
+    out(t["score"].format(score=score, total=answered))
+    return score
+
+
 def print_info(info):
     rows = [
         ("Address", info["address"]),
@@ -148,13 +287,26 @@ def print_vlsm(results):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="IPv4 subnet calculator for CCNA practice")
-    parser.add_argument("address", help="IP address, e.g. 192.168.1.10/24 or 192.168.1.10")
+    parser.add_argument("address", nargs="?", help="IP address, e.g. 192.168.1.10/24 or 192.168.1.10")
     parser.add_argument("extra", nargs="*", metavar="MASK|HOSTS",
                         help="mask if not given with / (e.g. 255.255.255.0), "
                              "or host counts when --vlsm is used")
     parser.add_argument("--vlsm", action="store_true",
                         help="split ADDRESS (a network with /prefix) into subnets for the given host counts")
+    parser.add_argument("--quiz", nargs="?", type=int, const=10, metavar="N",
+                        help="practice mode: answer N random subnetting questions (default 10)")
+    parser.add_argument("--lang", choices=sorted(TEXT), default="en",
+                        help="quiz language (en or tr)")
     args = parser.parse_args(argv)
+
+    if args.quiz is not None:
+        if args.quiz < 1:
+            print("error: --quiz needs at least 1 question", file=sys.stderr)
+            return 1
+        run_quiz(args.quiz, args.lang)
+        return 0
+    if args.address is None:
+        parser.error("an address is required (or use --quiz)")
 
     try:
         if args.vlsm:
