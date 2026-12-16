@@ -1,5 +1,7 @@
 # subnet-calc
 
+**English** | [Türkçe](README.tr.md)
+
 A small IPv4 subnet calculator I wrote while studying for **CCNA 200-301**.
 It uses only the Python standard library, so there is nothing to install.
 
@@ -11,6 +13,7 @@ It uses only the Python standard library, so there is nothing to install.
 - Classful class (A/B/C/D/E) and private/public check
 - **VLSM**: split a network into subnets for a list of host counts, largest first
 - Handles the edge cases: `/30`, `/31` (point-to-point, RFC 3021) and `/32`
+- **Quiz mode**: random subnetting questions with the right answer and a hint when you miss. English and Turkish.
 
 ## Usage
 
@@ -18,6 +21,7 @@ It uses only the Python standard library, so there is nothing to install.
 python subnet_calc.py 192.168.1.130/26
 python subnet_calc.py 10.0.0.5 255.255.255.0
 python subnet_calc.py --vlsm 192.168.10.0/24 60 30 12 2
+python subnet_calc.py --quiz 10              # add --lang tr for Turkish
 ```
 
 Example output:
@@ -49,6 +53,22 @@ VLSM:
     2  192.168.10.112/30  255.255.255.252  192.168.10.113 - 192.168.10.114   192.168.10.115
 ```
 
+Quiz:
+
+```
+Subnetting quiz - 10 questions. Type 'q' to quit.
+
+[1/10] What is the network address of 10.79.81.11/22? 10.79.80.0
+Correct!
+
+[2/10] What is the prefix length (CIDR) of mask 255.255.255.252? 29
+Wrong. The answer is 30.
+Hint: 30 ones followed by 2 zeros.
+```
+
+Questions use random private (RFC 1918) addresses with prefixes from /16 to /30 and cover
+network, broadcast, first/last host, host count, mask, prefix and wildcard.
+
 ## Tests
 
 ```bash
@@ -59,4 +79,3 @@ python -m unittest -v
 
 - IPv6 support
 - Summarization (route aggregation) of several networks
-- A "quiz mode" that asks random subnetting questions
